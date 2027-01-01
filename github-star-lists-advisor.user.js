@@ -1,8 +1,14 @@
 // ==UserScript==
 // @name         GitHub Star 时推荐 Lists
-// @namespace    qoder.github-star-lists-advisor
-// @version      0.10.3
+// @namespace    https://github.com/baokamaka/github-star-lists-advisor
+// @version      0.11.0
 // @description  点 Star 时读懂这个项目，推荐该加入哪个 List；没有合适的 List 就推荐该新建哪个 List，并可一键驱动原生面板完成
+// @author       baokamaka
+// @license      MIT
+// @homepageURL  https://github.com/baokamaka/github-star-lists-advisor
+// @supportURL   https://github.com/baokamaka/github-star-lists-advisor/issues
+// @updateURL    https://raw.githubusercontent.com/baokamaka/github-star-lists-advisor/main/github-star-lists-advisor.user.js
+// @downloadURL  https://raw.githubusercontent.com/baokamaka/github-star-lists-advisor/main/github-star-lists-advisor.user.js
 // @match        https://github.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
@@ -33,17 +39,33 @@
 
   function tokenize(input) {
     const out = new Set();
-    const s = String(input || '').toLowerCase();
-    for (const part of s.split(/[^a-z0-9一-龥-]+/)) {
-      if (!part) continue;
-      if (/^[a-z0-9]+$/.test(part)) {
-        if (part.length >= 2 && !STOP.has(part)) out.add(part);
-      } else {
-        const cjk = part.replace(/[^一-龥]/g, '');
-        for (let i = 0; i + 2 <= cjk.length; i++) {
-          const bg = cjk.slice(i, i + 2);
-          if (!STOP_CJK.has(bg)) out.add(bg);
+    const s = String(input || '')
+      .toLowerCase()
+      .replace(/(^|[^a-z0-9])c\+\+(?=$|[^a-z0-9+])/g, '$1cpp ')
+      .replace(/(^|[^a-z0-9])c#(?=$|[^a-z0-9#])/g, '$1csharp ')
+      .replace(/(^|[^a-z0-9])f#(?=$|[^a-z0-9#])/g, '$1fsharp ')
+      .replace(/(^|[^a-z0-9])\.net(?=$|[^a-z0-9])/g, '$1dotnet ')
+      .replace(/\b(node|next|vue|nuxt|nest|three|solid)\.js\b/g, '$1js');
+
+    // 先抽英文/数字词（包含连字符复合词，如 self-hosted、ai-agents），即使紧贴中文也能切出来
+    for (const m of s.matchAll(/[a-z0-9]+(?:-[a-z0-9]+)*/g)) {
+      const tok = m[0];
+      if (tok.includes('-')) {
+        if (tok.length >= 3) out.add(tok);
+        for (const sub of tok.split('-')) {
+          if (sub.length >= 2 && !STOP.has(sub)) out.add(sub);
         }
+      } else if (tok.length >= 2 && !STOP.has(tok)) {
+        out.add(tok);
+      }
+    }
+
+    // 再抽连续中文块的二元切分
+    for (const m of s.matchAll(/[一-龥]+/g)) {
+      const cjk = m[0];
+      for (let i = 0; i + 2 <= cjk.length; i++) {
+        const bg = cjk.slice(i, i + 2);
+        if (!STOP_CJK.has(bg)) out.add(bg);
       }
     }
     return out;
@@ -61,7 +83,15 @@
     return hits;
   }
 
-  const ACRONYMS = { ai: 'AI', llm: 'LLM', llms: 'LLMs', api: 'API', apis: 'APIs', cli: 'CLI', ui: 'UI', ml: 'ML', oss: 'OSS', ios: 'iOS', gpt: 'GPT', gpu: 'GPU', cpu: 'CPU', nlp: 'NLP', rag: 'RAG', sdk: 'SDK', ide: 'IDE', ocr: 'OCR', tts: 'TTS', aws: 'AWS', gcp: 'GCP', vpn: 'VPN', cdn: 'CDN', db: 'DB', ci: 'CI', cd: 'CD', web: 'Web', mac: 'Mac', dev: 'Dev', bot: 'Bot' };
+  const ACRONYMS = {
+    ai: 'AI', llm: 'LLM', llms: 'LLMs', api: 'API', apis: 'APIs', cli: 'CLI', ui: 'UI', ml: 'ML', oss: 'OSS',
+    ios: 'iOS', gpt: 'GPT', gpu: 'GPU', cpu: 'CPU', nlp: 'NLP', rag: 'RAG', sdk: 'SDK', ide: 'IDE', ocr: 'OCR',
+    tts: 'TTS', stt: 'STT', aws: 'AWS', gcp: 'GCP', vpn: 'VPN', cdn: 'CDN', db: 'DB', ci: 'CI', cd: 'CD',
+    web: 'Web', mac: 'Mac', dev: 'Dev', bot: 'Bot', mcp: 'MCP', orm: 'ORM', tui: 'TUI', ssh: 'SSH', sql: 'SQL',
+    dns: 'DNS', tls: 'TLS', ssl: 'SSL', jwt: 'JWT', iot: 'IoT', mcu: 'MCU', wasm: 'Wasm', sre: 'SRE', etl: 'ETL',
+    pkm: 'PKM', rss: 'RSS', ctf: 'CTF', osint: 'OSINT', nft: 'NFT', defi: 'DeFi', gui: 'GUI', cpp: 'C++',
+    csharp: 'C#', dotnet: '.NET', nodejs: 'Node.js', nextjs: 'Next.js'
+  };
 
   function humanizeWord(w, first) {
     const fixed = ACRONYMS[w.toLowerCase()];
@@ -79,23 +109,25 @@
 
   // 内置类别词典：仓库 topic/描述 → 规范类别，列表名/别名 → 同一类别，两边对上即强信号
   const CATEGORIES = [
-    { name: 'AI / LLM', aliases: ['ai', 'llm', 'gpt', 'ml', 'ai agents', 'agent', '机器学习', '人工智能', '大模型', '智能体'], topics: ['ai', 'llm', 'ai-agents', 'ai-agent', 'agents', 'agentic', 'multiagent', 'rag', 'gpt', 'chatgpt', 'openai', 'anthropic', 'claude', 'gemini', 'generative-ai', 'diffusion', 'stable-diffusion', 'prompt', 'prompt-engineering', 'langchain', 'langgraph', 'mcp', 'transformers', 'deep-learning', 'machine-learning', 'nlp', 'computer-vision', 'fine-tuning', 'inference', 'embedding', 'vector-database', 'multimodal', 'copilot', 'llm-ops'] },
-    { name: '命令行工具', aliases: ['cli', '命令行', 'terminal', '终端', 'tui', 'shell'], topics: ['cli', 'command-line', 'terminal', 'tui', 'shell', 'console-tool', 'command', 'bash', 'zsh', 'fish-shell', 'posix'] },
-    { name: '前端与 UI', aliases: ['前端', 'ui', '网页', '组件库', '设计系统'], topics: ['react', 'vue', 'svelte', 'angular', 'nextjs', 'nuxt', 'css', 'tailwind', 'ui', 'ui-kit', 'ui-components', 'components', 'component-library', 'design-system', 'frontend', 'html', 'webapp', 'pwa', 'storybook'] },
-    { name: '后端与框架', aliases: ['后端', 'backend', 'framework', 'api', '服务端', '微服务'], topics: ['backend', 'framework', 'rest-api', 'graphql', 'grpc', 'microservices', 'web-framework', 'http-server', 'api-server', 'server', 'sdk'] },
-    { name: '数据库与存储', aliases: ['数据库', 'db', 'storage', 'sql', '存储'], topics: ['database', 'postgresql', 'mysql', 'sqlite', 'redis', 'mongodb', 'kv-store', 'orm', 'migration', 'datastore', 'object-storage', 'timeseries', 'database-schema'] },
-    { name: '自托管服务', aliases: ['自托管', 'self-hosted', 'homelab', 'nas'], topics: ['self-hosted', 'selfhosted', 'homelab', 'docker', 'docker-compose', 'kubernetes', 'k8s', 'nas', 'media-server', 'jellyfin', 'home-automation', 'reverse-proxy'] },
-    { name: '运维与可观测', aliases: ['运维', 'devops', '监控', 'observability', 'sre', '基础设施'], topics: ['monitoring', 'observability', 'logging', 'metrics', 'tracing', 'prometheus', 'grafana', 'opentelemetry', 'devops', 'sre', 'infrastructure', 'terraform', 'ansible', 'ci-cd', 'deployment'] },
-    { name: '网络与代理', aliases: ['网络', '代理', 'proxy', 'vpn', 'dns'], topics: ['proxy', 'vpn', 'dns', 'http', 'https', 'network', 'networking', 'wireguard', 'clash', 'sing-box', 'shadowsocks', 'v2ray', 'cdn', 'tls', 'webserver'] },
-    { name: '安全', aliases: ['安全', 'security', 'pentest', '渗透', '漏洞', 'osint', 'ctf'], topics: ['security', 'penetration-testing', 'pentest', 'cve', 'vulnerability', 'vulnerabilities', 'fuzzing', 'osint', 'malware', 'appsec', 'red-team', 'blue-team', 'ctf', 'encryption', 'secret-scanning', 'audit'] },
+    { name: 'AI / LLM', aliases: ['ai', 'llm', 'gpt', 'ml', 'ai agents', 'agent', '机器学习', '人工智能', '大模型', '智能体'], topics: ['ai', 'llm', 'ai-agents', 'ai-agent', 'agents', 'agentic', 'multiagent', 'agent-framework', 'llm-agent', 'rag', 'gpt', 'chatgpt', 'openai', 'anthropic', 'claude', 'claude-code', 'gemini', 'deepseek', 'qwen', 'llama', 'ollama', 'vllm', 'gguf', 'lora', 'comfyui', 'whisper', 'tts', 'stt', 'ocr', 'text-to-speech', 'speech-to-text', 'generative-ai', 'diffusion', 'stable-diffusion', 'prompt', 'prompt-engineering', 'langchain', 'langgraph', 'mcp', 'model-context-protocol', 'transformers', 'deep-learning', 'machine-learning', 'nlp', 'computer-vision', 'fine-tuning', 'inference', 'embedding', 'vector-database', 'multimodal', 'copilot', 'cursor', 'ai-coding', 'llm-ops'] },
+    { name: '命令行工具', aliases: ['cli', '命令行', 'terminal', '终端', 'tui', 'shell'], topics: ['cli', 'cli-app', 'cli-tool', 'command-line', 'terminal', 'terminal-emulator', 'tui', 'shell', 'console-tool', 'command', 'bash', 'zsh', 'fish-shell', 'nushell', 'powershell', 'tmux', 'fzf', 'ripgrep', 'posix'] },
+    { name: '前端与 UI', aliases: ['前端', 'ui', '网页', '组件库', '设计系统'], topics: ['react', 'vue', 'svelte', 'angular', 'nextjs', 'nuxt', 'astro', 'solidjs', 'qwik', 'htmx', 'remix', 'css', 'tailwind', 'tailwindcss', 'shadcn', 'radix', 'ui', 'ui-kit', 'ui-components', 'components', 'component-library', 'design-system', 'design-tokens', 'web-components', 'frontend', 'html', 'webapp', 'pwa', 'storybook'] },
+    { name: '后端与框架', aliases: ['后端', 'backend', 'framework', 'api', '服务端', '微服务'], topics: ['backend', 'framework', 'rest-api', 'graphql', 'grpc', 'trpc', 'websocket', 'openapi', 'swagger', 'microservices', 'web-framework', 'http-server', 'api-server', 'server', 'sdk', 'fastapi', 'django', 'flask', 'spring-boot', 'express', 'nestjs', 'hono', 'actix', 'axum', 'gin', 'fiber'] },
+    { name: '数据库与存储', aliases: ['数据库', 'db', 'storage', 'sql', '存储'], topics: ['database', 'postgresql', 'mysql', 'mariadb', 'sqlite', 'redis', 'mongodb', 'duckdb', 'clickhouse', 'supabase', 'prisma', 'drizzle', 'elasticsearch', 'meilisearch', 'qdrant', 'milvus', 'chromadb', 'nosql', 'kv-store', 'orm', 'migration', 'datastore', 'object-storage', 'minio', 's3', 'timeseries', 'database-schema'] },
+    { name: '自托管服务', aliases: ['自托管', 'self-hosted', 'homelab', 'nas'], topics: ['self-hosted', 'selfhosted', 'homelab', 'docker', 'docker-compose', 'kubernetes', 'k8s', 'nas', 'media-server', 'jellyfin', 'plex', 'immich', 'nextcloud', 'gitea', 'forgejo', 'vaultwarden', 'portainer', 'coolify', 'dokploy', 'home-automation', 'home-assistant', 'pihole', 'adguard', 'reverse-proxy', 'caddy', 'traefik', 'nginx'] },
+    { name: '运维与可观测', aliases: ['运维', 'devops', '监控', 'observability', 'sre', '基础设施'], topics: ['monitoring', 'observability', 'logging', 'metrics', 'tracing', 'prometheus', 'grafana', 'opentelemetry', 'sentry', 'loki', 'uptime', 'status-page', 'devops', 'sre', 'infrastructure', 'terraform', 'ansible', 'pulumi', 'helm', 'argocd', 'nix', 'nixos', 'ci-cd', 'github-actions', 'gitlab-ci', 'jenkins', 'deployment'] },
+    { name: '网络与代理', aliases: ['网络', '代理', 'proxy', 'vpn', 'dns'], topics: ['proxy', 'vpn', 'dns', 'http', 'https', 'http3', 'quic', 'ssh', 'network', 'networking', 'wireguard', 'tailscale', 'frp', 'ngrok', 'tunnel', 'clash', 'mihomo', 'sing-box', 'shadowsocks', 'v2ray', 'xray', 'socks5', 'cdn', 'tls', 'p2p', 'webrtc', 'bittorrent', 'webserver'] },
+    { name: '安全', aliases: ['安全', 'security', 'pentest', '渗透', '漏洞', 'osint', 'ctf'], topics: ['security', 'penetration-testing', 'pentest', 'cve', 'vulnerability', 'vulnerabilities', 'fuzzing', 'osint', 'malware', 'appsec', 'devsecops', 'sast', 'dast', 'red-team', 'blue-team', 'ctf', 'encryption', 'cryptography', 'reverse-engineering', 'secret-scanning', 'audit', 'auth', 'oauth', 'jwt', 'passkey', '2fa', 'totp', 'password-manager', 'firewall', 'waf', 'siem', 'zero-trust'] },
     { name: '游戏与模拟器', aliases: ['游戏', 'game', 'games', 'gaming', '模拟器', 'emulator', '复古游戏'], topics: ['game', 'games', 'gaming', 'game-engine', 'emulator', 'emulation', 'godot', 'unity', 'unreal-engine', 'retro', 'retrogaming', 'steam', 'minecraft', 'mods', 'game-development', 'roguelike'] },
-    { name: '移动与桌面应用', aliases: ['客户端', '应用', '移动端', '桌面', 'android', 'ios'], topics: ['android', 'ios', 'macos', 'windows', 'linux', 'mobile', 'desktop', 'flutter', 'swiftui', 'kotlin', 'jetpack-compose', 'cross-platform', 'electron', 'app', 'native'] },
-    { name: '编辑器与插件', aliases: ['编辑器', '插件', 'vscode', 'vim', 'neovim', 'ide'], topics: ['vscode', 'neovim', 'vim', 'emacs', 'jetbrains', 'editor', 'ide', 'plugin', 'extension', 'extensions', 'lsp', 'snippets'] },
-    { name: '效率与笔记', aliases: ['效率', '笔记', 'productivity', 'notes', 'pkm', '待办', '工作流'], topics: ['productivity', 'notes', 'note-taking', 'pkm', 'todo', 'task-manager', 'task-management', 'obsidian', 'notion', 'time-management', 'workflow', 'automation', 'bookmark', 'reminder', 'calendar'] },
-    { name: '学习与资料', aliases: ['学习', '教程', '资料', 'tutorial', 'course', 'awesome', '面试', '读书'], topics: ['tutorial', 'tutorials', 'course', 'courses', 'book', 'books', 'guide', 'guides', 'learning', 'examples', 'awesome', 'awesome-list', 'awesome-lists', 'cheatsheet', 'roadmap', 'interview', 'interview-questions', 'documentation', 'handbook', 'study'] },
-    { name: '数据与爬虫', aliases: ['爬虫', '数据', 'crawler', 'scraping', '数据分析', 'etl'], topics: ['crawler', 'scraper', 'scraping', 'web-scraping', 'etl', 'data-pipeline', 'data-engineering', 'dataset', 'datasets', 'data-analysis', 'data-visualization', 'pandas', 'spark', 'airflow', 'analytics'] },
-    { name: '音视频与媒体', aliases: ['音频', '视频', '音乐', 'audio', 'video', 'music', '播放器', '媒体'], topics: ['audio', 'video', 'music', 'player', 'media', 'media-player', 'streaming', 'ffmpeg', 'dsp', 'codec', 'podcast', 'subtitle', 'spotify', 'hypem', 'youtube', 'music-player', 'audio-player'] },
-    { name: '图形与渲染', aliases: ['图形', '渲染', 'graphics', 'rendering', 'shader', '3d', '图像'], topics: ['graphics', 'rendering', 'renderer', 'shader', 'shaders', 'opengl', 'vulkan', 'webgl', 'wgpu', 'ray-tracing', 'raytracing', '3d', 'image-processing', 'canvas', 'animation'] },
+    { name: '移动与桌面应用', aliases: ['客户端', '应用', '移动端', '桌面', 'android', 'ios'], topics: ['android', 'ios', 'macos', 'windows', 'linux', 'mobile', 'mobile-app', 'desktop', 'desktop-app', 'flutter', 'swiftui', 'swift', 'kotlin', 'jetpack-compose', 'react-native', 'expo', 'cross-platform', 'electron', 'tauri', 'gtk', 'qt', 'pyqt', 'avalonia', 'winui', 'wpf', 'gui', 'app', 'native'] },
+    { name: '编辑器与插件', aliases: ['编辑器', '插件', 'vscode', 'vim', 'neovim', 'ide'], topics: ['vscode', 'vscode-extension', 'neovim', 'neovim-plugin', 'vim', 'vim-plugin', 'emacs', 'jetbrains', 'zed', 'helix', 'sublime-text', 'obsidian-plugin', 'editor', 'ide', 'plugin', 'extension', 'extensions', 'lsp', 'treesitter', 'tree-sitter', 'snippets'] },
+    { name: '浏览器扩展与脚本', aliases: ['浏览器扩展', '浏览器插件', '油猴', '用户脚本', 'userscript', 'tampermonkey'], topics: ['userscript', 'userscripts', 'tampermonkey', 'greasemonkey', 'violentmonkey', 'chrome-extension', 'firefox-addon', 'firefox-extension', 'edge-extension', 'safari-extension', 'browser-extension', 'webextension'] },
+    { name: '开发与构建工具', aliases: ['构建工具', '测试框架', '脚手架', 'devtools', 'testing', 'linter', 'formatter', '包管理'], topics: ['devtools', 'build-tool', 'bundler', 'webpack', 'vite', 'esbuild', 'rollup', 'turbopack', 'bun', 'deno', 'bazel', 'cmake', 'gradle', 'linter', 'formatter', 'testing', 'unit-testing', 'e2e', 'jest', 'vitest', 'pytest', 'git-tools', 'package-manager', 'monorepo', 'codegen'] },
+    { name: '效率与笔记', aliases: ['效率', '笔记', 'productivity', 'notes', 'pkm', '待办', '工作流'], topics: ['productivity', 'notes', 'note-taking', 'pkm', 'knowledge-base', 'second-brain', 'todo', 'task-manager', 'task-management', 'kanban', 'obsidian', 'logseq', 'notion', 'markdown', 'raycast', 'alfred', 'launcher', 'clipboard', 'time-management', 'workflow', 'automation', 'bookmark', 'bookmark-manager', 'rss', 'rss-reader', 'read-it-later', 'reminder', 'calendar'] },
+    { name: '学习与资料', aliases: ['学习', '教程', '资料', 'tutorial', 'course', 'awesome', 'curated list', '面试', '读书'], topics: ['tutorial', 'tutorials', 'course', 'courses', 'book', 'books', 'guide', 'guides', 'learning', 'examples', 'awesome', 'awesome-list', 'awesome-lists', 'cheatsheet', 'roadmap', 'interview', 'interview-questions', 'documentation', 'handbook', 'study'] },
+    { name: '数据与爬虫', aliases: ['爬虫', '数据', 'crawler', 'scraping', '数据分析', 'etl'], topics: ['crawler', 'scraper', 'scraping', 'web-scraping', 'spider', 'playwright', 'puppeteer', 'selenium', 'scrapy', 'etl', 'dbt', 'data-pipeline', 'data-engineering', 'dataset', 'datasets', 'data-analysis', 'data-visualization', 'dashboard', 'echarts', 'd3', 'pandas', 'polars', 'jupyter', 'spark', 'airflow', 'analytics'] },
+    { name: '音视频与媒体', aliases: ['音频', '视频', '音乐', 'audio', 'video', 'music', '播放器', '媒体'], topics: ['audio', 'video', 'music', 'player', 'media', 'media-player', 'mpv', 'vlc', 'streaming', 'hls', 'rtmp', 'ffmpeg', 'yt-dlp', 'youtube-dl', 'obs', 'dsp', 'codec', 'transcoding', 'flac', 'midi', 'synthesizer', 'daw', 'video-editor', 'screen-recorder', 'podcast', 'subtitle', 'spotify', 'hypem', 'youtube', 'music-player', 'audio-player'] },
+    { name: '图形与渲染', aliases: ['图形', '渲染', 'graphics', 'rendering', 'shader', '3d', '图像'], topics: ['graphics', 'rendering', 'renderer', 'shader', 'shaders', 'glsl', 'wgsl', 'opengl', 'vulkan', 'webgl', 'wgpu', 'threejs', 'blender', 'cad', 'svg', 'ray-tracing', 'raytracing', '3d', 'image-processing', 'opencv', 'image-editor', 'photo-editor', 'skia', 'canvas', 'animation'] },
     { name: '嵌入式与硬件', aliases: ['嵌入式', '硬件', 'iot', '单片机', '机器人', '树莓派'], topics: ['iot', 'embedded', 'embedded-systems', 'arduino', 'raspberry-pi', 'microcontroller', 'mcu', 'firmware', 'hardware', 'robotics', 'robot', 'esp32', 'stm32', 'rtos'] },
     { name: '区块链与加密资产', aliases: ['区块链', 'blockchain', 'web3', '加密货币', '合约'], topics: ['blockchain', 'crypto', 'cryptocurrency', 'web3', 'ethereum', 'solidity', 'wallet', 'defi', 'bitcoin', 'smart-contract', 'nft', 'token'] },
     { name: '字体与美化', aliases: ['字体', '主题', '美化', 'dotfiles', 'icons'], topics: ['font', 'fonts', 'typeface', 'theme', 'themes', 'dotfiles', 'wallpaper', 'ricing', 'icons', 'color-scheme', 'colorscheme', 'terminal-fonts'] },
@@ -108,10 +140,32 @@
     'AI / LLM': 'AI & LLM', '命令行工具': 'CLI Tools', '前端与 UI': 'Frontend & UI', '后端与框架': 'Backend & Frameworks',
     '数据库与存储': 'Databases & Storage', '自托管服务': 'Self-hosted', '运维与可观测': 'Ops & Observability',
     '网络与代理': 'Networking & Proxy', '安全': 'Security', '游戏与模拟器': 'Games & Emulators',
-    '移动与桌面应用': 'Apps', '编辑器与插件': 'Editors & Plugins', '效率与笔记': 'Productivity & Notes',
+    '移动与桌面应用': 'Apps', '编辑器与插件': 'Editors & Plugins', '浏览器扩展与脚本': 'Browser Extensions',
+    '开发与构建工具': 'DevTools & Build', '效率与笔记': 'Productivity & Notes',
     '学习与资料': 'Learning Resources', '数据与爬虫': 'Data & Scraping', '音视频与媒体': 'Audio & Video',
     '图形与渲染': 'Graphics & Rendering', '嵌入式与硬件': 'Embedded & Hardware', '区块链与加密资产': 'Blockchain & Crypto',
     '字体与美化': 'Themes & Dotfiles', '语言与运行时': 'Languages & Runtimes'
+  };
+
+  // 描述/README 里过于宽泛的词（仅作列表名别名或精确 topic，不当自由文本类别证据，减少误判）
+  const BROAD_TEXT_TERMS = new Set([
+    '应用', '数据', '语言', '主题', '网络', '文档', '框架', '插件', '学习', '资料', '效率',
+    'app', 'server', 'client', 'plugin', 'extension', 'extensions', 'language', 'data', 'guide', 'guides',
+    'book', 'books', 'study', 'examples', 'native', 'desktop', 'mobile', 'windows', 'linux', 'macos',
+    'android', 'ios', 'http', 'https', 'api', 'sdk', 'token', 'icons', 'animation', 'canvas', 'command',
+    'audit', 'logging', 'metrics', 'html', 'css', 'course', 'courses', 'media', 'player', 'hardware',
+    'workflow', 'automation', 'calendar', 'reminder', 'dashboard', 'documentation', 'framework'
+  ]);
+  const STRONG_SHORT_ASCII = new Set(['ai', 'ml', 'ui', 'db', '3d']);
+  // GENERIC_TOPICS 中用于新建列表名兜底过滤，但不应屏蔽明确归属类别的 topic（如 awesome 归属「学习与资料」）
+  const TOPIC_CATEGORY_SKIP = new Set(['app', 'apps', 'plugin', 'examples', 'example']);
+  const LANG_CATEGORY = {
+    solidity: '区块链与加密资产',
+    glsl: '图形与渲染',
+    wgsl: '图形与渲染',
+    hlsl: '图形与渲染',
+    gdscript: '游戏与模拟器',
+    shell: '命令行工具'
   };
 
   // 从现有列表名学命名风格：中/英、大小写、多词分隔符；lang 可被用户显式覆盖
@@ -146,6 +200,27 @@
   const CAT_BY_TOPIC = new Map();
   CATEGORIES.forEach(c => c.topics.forEach(t => { if (!CAT_BY_TOPIC.has(t)) CAT_BY_TOPIC.set(t, c.name); }));
 
+  function isTextTermAllowed(term) {
+    const low = String(term || '').toLowerCase();
+    if (!low || GENERIC_TOPICS.has(low) || BROAD_TEXT_TERMS.has(low)) return false;
+    if (/[^\x00-\x7f]/.test(low)) return low.length >= 2 && !STOP_CJK.has(low);
+    return low.length >= 3 || STRONG_SHORT_ASCII.has(low);
+  }
+
+  // 预编译每个类别用于描述/README 自由文本匹配的词表（合并 aliases + topics，去掉过泛词）
+  const CAT_TEXT_TERMS = CATEGORIES.map(c => {
+    const seen = new Set();
+    const terms = [];
+    for (const term of c.aliases.concat(c.topics)) {
+      const low = String(term).toLowerCase();
+      if (!seen.has(low) && isTextTermAllowed(low)) {
+        seen.add(low);
+        terms.push(term);
+      }
+    }
+    return { name: c.name, terms };
+  });
+
   function mentions(hay, word) {
     const s = String(hay || '');
     const w = String(word || '');
@@ -165,11 +240,28 @@
       out.set(cat, e);
     };
     for (const t of (repo.topics || [])) {
-      const c = CAT_BY_TOPIC.get(String(t).toLowerCase());
-      if (c) add(c, t, 2);
+      const low = String(t).toLowerCase();
+      if (TOPIC_CATEGORY_SKIP.has(low)) continue;
+      const c = CAT_BY_TOPIC.get(low);
+      if (c) add(c, t, 2.5);
     }
-    const hay = [repo.description, repo.name, (repo.readme || '').slice(0, 400)].filter(Boolean).join(' ');
-    for (const c of CATEGORIES) for (const a of c.aliases) if (a.length > 2 && mentions(hay, a)) add(c.name, a, 1);
+    const primaryHay = [repo.description, repo.name].filter(Boolean).join(' ');
+    const readmeHay = String(repo.readme || '').slice(0, 600);
+    for (const { name, terms } of CAT_TEXT_TERMS) {
+      let primaryHits = 0;
+      let readmeHits = 0;
+      for (const term of terms) {
+        if (primaryHay && mentions(primaryHay, term)) {
+          if (primaryHits < 3) add(name, term, 1.2);
+          primaryHits++;
+        } else if (readmeHay && mentions(readmeHay, term)) {
+          if (readmeHits < 2) add(name, term, 0.6);
+          readmeHits++;
+        }
+      }
+    }
+    const langCat = LANG_CATEGORY[String(repo.language || '').toLowerCase()];
+    if (langCat) add(langCat, repo.language, 0.8);
     return out;
   }
 
@@ -201,6 +293,28 @@
     return repoCategories({ name: '', description: String(text || '').slice(0, 6000), topics: [], readme: '' });
   }
 
+  // 按仓库逐个投票反推列表的主导类别，过滤偶发噪音（比如 10 个 AI 仓库里混了 1 个提到 CLI 的）
+  function learnCategoriesFromRepos(repos) {
+    if (!repos || !repos.length) return [];
+    const counts = new Map();
+    let classified = 0;
+    for (const r of repos) {
+      const cats = repoCategories({ name: r.n || '', description: r.d || '', topics: r.t || [], language: r.l || '', readme: '' });
+      if (!cats.size) continue;
+      classified++;
+      const top = [...cats.entries()].sort((a, b) => b[1].weight - a[1].weight).slice(0, 2);
+      for (const [cat] of top) counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    if (!classified) return [];
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const topCount = ranked[0][1];
+    const minCount = classified >= 4 ? Math.max(2, Math.ceil(classified * 0.25)) : 1;
+    return ranked
+      .filter(([, cnt]) => cnt >= minCount && cnt >= topCount * 0.4)
+      .slice(0, 2)
+      .map(([cat]) => cat);
+  }
+
   // 给每个已有列表打分。score 0..1，reasons 是可展示的依据
   function scoreLists(repo, lists) {
     const tTopics = tokenize((repo.topics || []).join(' '));
@@ -209,14 +323,17 @@
     const tReadme = tokenize((repo.readme || '').slice(0, 1500));
     const tAll = union(tTopics, tDesc, tName);
     const repoCats = repoCategories(repo);
-    // 在很多列表里都出现的词没有区分度（web/use/files 之类），不能当证据
-    const vocabs = (lists || []).map(l => l.vocabTokens || new Set());
+    const items = lists || [];
+    // 计算区分度时排除兜底列表（Other/杂项），防止大杂烩把真实列表的专有词冲淡
+    const realItems = items.filter(l => !isCatchAll(l.name));
     const df = new Map();
-    for (const v of vocabs) for (const t of v) df.set(t, (df.get(t) || 0) + 1);
-    // 一个词只要出现在两个及以上列表的内容里，就没有区分度（catch-all 列表会把它冲淡）
-    const minDf = 2;
+    for (const l of realItems) {
+      for (const t of (l.vocabTokens || new Set())) df.set(t, (df.get(t) || 0) + 1);
+    }
+    // 列表数量多时允许跨 2~3 个细分列表的词按 1/df 降权参与，超过 35% 列表共有的词才过滤
+    const maxDf = realItems.length <= 2 ? 1 : Math.max(1, Math.floor(realItems.length * 0.35));
 
-    return (lists || []).map(list => {
+    return items.map(list => {
       const lName = tokenize(list.name);
       const lDesc = tokenize(list.description);
       const lVocab = list.vocabTokens || new Set();
@@ -233,15 +350,22 @@
       if (inListDesc.length) { raw += 1.5 * inListDesc.length; reasons.push('命中列表描述：' + inListDesc.join('、')); }
 
       const inVocab = sharedTokens(tAll, lVocab).concat(sharedTokens(tReadme, lVocab));
-      const uniqVocab = [...new Set(inVocab)].filter(t => (df.get(t) || 0) < minDf);
-      if (uniqVocab.length) { raw += Math.min(uniqVocab.length, 4) * 0.8; reasons.push('与列表内项目共用词：' + uniqVocab.slice(0, 4).join('、')); }
+      const uniqVocab = [...new Set(inVocab)].filter(t => {
+        const freq = df.get(t) || 1;
+        return freq <= maxDf;
+      });
+      if (uniqVocab.length) {
+        const vocabWeight = uniqVocab.slice(0, 6).reduce((sum, t) => sum + 0.8 / (df.get(t) || 1), 0);
+        raw += Math.min(vocabWeight, 3.2);
+        reasons.push('与列表内项目共用词：' + uniqVocab.slice(0, 4).join('、'));
+      }
 
       if (tName.size && lName.size && sharedTokens(tName, lName).length) { raw += 2; reasons.push('仓库名与列表名同词'); }
 
       // 类别词典：同类强加，异类压到四成；兜底列表单独标记
       const category = listCategory(list);
       const catchAll = isCatchAll(list.name);
-      // 自学习：不靠我内置的别名表，而从"这个列表里已经装了哪些仓库"反推它的口味
+      // 自学习：不靠内置别名表，从"这个列表里已经装了哪些仓库"反推它的口味
       const learned = (list.learned || []).filter(c => repoCats.has(c));
       if (learned.length) {
         raw += 3 + Math.min(learned.length, 3) * 0.6;
@@ -251,7 +375,7 @@
         const ev = repoCats.get(category);
         raw += 4 + Math.min(ev.weight, 4) * 0.5;
         reasons.unshift('同属「' + category + '」类' + (ev.hits.length ? '（命中 ' + ev.hits.slice(0, 3).join('、') + '）' : ''));
-      } else if (category && !learned.length) {
+      } else if (category && repoCats.size > 0 && !learned.length) {
         raw *= 0.4;
         if (reasons.length) reasons.push('但该列表偏「' + category + '」类');
       }
@@ -421,10 +545,11 @@
   }
   // LOGIC-END
 
-  const VERSION = '0.10.3';
+  const VERSION = '0.11.0';
   const CFG_KEY = 'gsa.cfg.v1';
-  const VOCAB_KEY = 'gsa.vocab.v2';
+  const VOCAB_KEY = 'gsa.vocab.v3';
   const LLM_CACHE_KEY = 'gsa.llmcache.v1';
+  const LLM_CACHE_MAX = 300;
   const QUEUE_KEY = 'gsa.queue.v1';
   const VOCAB_MAX = 15;
   // 端点与模型名逐个查证过（2026-10），选预设只负责填好可编辑的默认值
@@ -534,13 +659,14 @@
     )].filter(Boolean);
     const langSpans = qa('span[itemprop="programmingLanguage"]');
     const language = langSpans.length ? clean(langSpans[0].textContent) : clean((q('.progress-Counter') || {}).textContent || '').split('%')[0].trim();
-    const readme = (q('article') || {}).innerText || '';
+    const readme = (q('#readme article, article.markdown-body') || {}).innerText || '';
     return { ...ids, description, topics, language, readme };
   }
 
-  async function fetchLists() {
-    const r = state.repo;
-    const res = await fetch('/' + r.slug + '/_header/lists?reloadAt=' + Date.now(), {
+  async function fetchLists(slugOverride) {
+    const slug = slugOverride || (state.repo && state.repo.slug) || (repoSlugFromUrl() || {}).slug;
+    if (!slug) throw new Error('没识别出仓库');
+    const res = await fetch('/' + slug + '/_header/lists?reloadAt=' + Date.now(), {
       credentials: 'same-origin',
       headers: { 'x-requested-with': 'XMLHttpRequest', accept: 'application/json' }
     });
@@ -561,59 +687,44 @@
   function applyCorpus(list, repos) {
     list.sampleRepos = repos.slice(0, 12).map(r => r.n);
     list.vocabTokens = tokenize(repos.map(r => r.n + ' ' + (r.d || '') + ' ' + (r.l || '')).join(' '));
-    list.learned = [...categoriesFromText(repos.map(r => r.n + ' ' + (r.d || '')).join(' ')).keys()];
+    list.learned = learnCategoriesFromRepos(repos);
   }
 
   // 深匹配：抓 profile 的 stars 页拿 slug，再抓每个列表页拿「列表里已有哪些仓库」
   async function loadVocab(lists, onEach) {
     const cfg = getCfg();
-    const login = (q('meta[name="user-login"]') || {}).content;
+    const login = loginName();
     if (!login) return;
     const cache = loadVocabCache();
     const now = Date.now();
     const ttl = cfg.vocabTtlHours * 3600 * 1000;
     const nameToSlug = {};
     try {
-      const html = await (await fetch('/' + login + '?tab=stars', { credentials: 'same-origin' })).text();
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      doc.querySelectorAll('#profile-lists-container a[href*="/lists/"]').forEach(a => {
-        const href = a.getAttribute('href') || '';
-        const m = href.match(/\/stars\/[^/]+\/lists\/([^/?#]+)/);
-        const name = clean((a.querySelector('h3') || {}).textContent || a.textContent);
-        if (m && name) nameToSlug[name.toLowerCase()] = m[1];
-      });
+      const doc = await fetchDoc('/' + login + '?tab=stars');
+      parseListsFrom(doc).forEach(l => { nameToSlug[l.name.toLowerCase()] = l.slug; });
     } catch (e) { return; }
 
     const target = lists.slice(0, VOCAB_MAX).map(list => ({ list, slug: nameToSlug[list.name.toLowerCase()] }));
     let done = 0;
+    let dirty = false;
     const step = () => { done++; if (onEach) onEach(done, target.length); };
-    const queue = target.slice();
-    const worker = async () => {
-      while (queue.length) {
-        const { list, slug } = queue.shift();
-        if (slug) {
-          const key = login + '/' + slug;
-          if (cache[key] && now - cache[key].at < ttl) applyCorpus(list, cache[key].repos);
-          else {
-            try {
-              const html = await (await fetch('/stars/' + login + '/lists/' + slug, { credentials: 'same-origin' })).text();
-              const doc = new DOMParser().parseFromString(html, 'text/html');
-              const seen = new Set();
-              const repos = [...doc.querySelectorAll('#user-list-repositories .col-12')].map(r => ({
-                n: clean((r.querySelector('h2 a') || {}).textContent),
-                d: clean((r.querySelector('[itemprop="description"]') || {}).textContent),
-                l: clean((r.querySelector('[itemprop="programmingLanguage"]') || {}).textContent)
-              })).filter(r => r.n && !seen.has(r.n) && seen.add(r.n));
-              cache[key] = { at: now, repos };
-              saveVocabCache();
-              applyCorpus(list, repos);
-            } catch (e) { /* 单个列表抓不到不影响整体 */ }
-          }
+    await pool(target, 4, async ({ list, slug }) => {
+      if (slug) {
+        const key = login + '/' + slug;
+        if (cache[key] && now - cache[key].at < ttl && Array.isArray(cache[key].repos)) {
+          applyCorpus(list, cache[key].repos);
+        } else {
+          try {
+            const repos = await fetchListCorpus(slug, 1);
+            cache[key] = { at: now, repos, full: false };
+            dirty = true;
+            applyCorpus(list, repos);
+          } catch (e) { /* 单个列表抓不到不影响整体 */ }
         }
-        step();
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, target.length) }, worker));
+      step();
+    });
+    if (dirty) saveVocabCache();
   }
 
   function httpPost(url, headers, body, timeout) {
@@ -663,8 +774,9 @@
     });
   }
 
-  function llmChat(messages) {
+  function llmChat(messages, opts) {
     const cfg = getCfg();
+    const jsonMode = !opts || opts.jsonMode !== false;
     const base = (cfg.llmBaseUrl || '').trim().replace(/\/+$/, '');
     if (!base || !cfg.llmApiKey || !cfg.llmModel) return Promise.reject(new Error('LLM 未配置完整'));
     const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
@@ -684,6 +796,7 @@
       const j = JSON.parse(text);
       return ((j.choices || [])[0] || {}).message?.content || '';
     };
+    if (!jsonMode) return request(false).then(content);
     return request(true)
       .then(content)
       .catch(err => {
@@ -707,10 +820,17 @@
     return hit.raw;
   }
   function llmCacheSet(raw) {
+    const cfg = getCfg();
     const cache = GM_getValue(LLM_CACHE_KEY, {}) || {};
     const now = Date.now();
-    for (const k of Object.keys(cache)) if (!cache[k] || now - cache[k].at > 30 * 864e5) delete cache[k];
+    const maxAge = Math.max(Number(cfg.llmCacheHours) || 24, 24) * 3600 * 1000;
+    for (const k of Object.keys(cache)) if (!cache[k] || now - cache[k].at > maxAge) delete cache[k];
     cache[llmCacheKey()] = { at: now, raw };
+    const keys = Object.keys(cache);
+    if (keys.length > LLM_CACHE_MAX) {
+      keys.sort((a, b) => (cache[a].at || 0) - (cache[b].at || 0));
+      for (const k of keys.slice(0, keys.length - LLM_CACHE_MAX)) delete cache[k];
+    }
     GM_setValue(LLM_CACHE_KEY, cache);
   }
 
@@ -1125,7 +1245,7 @@
     const x = el('button', 'gsa-x', '×');
     x.type = 'button';
     x.title = '关闭';
-    x.addEventListener('click', () => { hidePanel(); if (state.sessionOff) state.sessionOff = false; });
+    x.addEventListener('click', () => hidePanel());
     head.appendChild(x);
     p.appendChild(head);
 
@@ -1294,7 +1414,7 @@
       hint.textContent = '测试中…';
       hint.className = 'gsa-reason';
       try {
-        const raw = await llmChat([{ role: 'user', content: '只回复两个字：通了' }]);
+        const raw = await llmChat([{ role: 'user', content: '只回复两个字：通了' }], { jsonMode: false });
         hint.textContent = '✓ 通了：' + String(raw).slice(0, 40);
         hint.className = 'gsa-ok';
       } catch (e) {
@@ -1426,10 +1546,19 @@
     await Promise.all(Array.from({ length: Math.min(size, items.length) }, run));
   }
 
-  async function fetchListCorpus(slug) {
-    const doc = await fetchDoc('/stars/' + loginName() + '/lists/' + slug);
+  async function fetchListCorpus(slug, maxPages = 5) {
+    const out = [];
     const seen = new Set();
-    return [...doc.querySelectorAll('#user-list-repositories .col-12')].map(r => parseRepoRow(r, 'h2 a')).filter(r => r && !seen.has(r.n) && seen.add(r.n));
+    let url = '/stars/' + loginName() + '/lists/' + slug;
+    for (let page = 1; url && page <= maxPages; page++) {
+      const doc = await fetchDoc(url);
+      for (const r of doc.querySelectorAll('#user-list-repositories .col-12')) {
+        const row = parseRepoRow(r, 'h2 a');
+        if (row && !seen.has(row.n)) { seen.add(row.n); out.push(row); }
+      }
+      url = page < maxPages ? nextPageHref(doc) : null;
+    }
+    return out;
   }
 
   function planFor(repo, lists, cfg) {
@@ -1445,11 +1574,16 @@
   function readQueue() { const v = GM_getValue(QUEUE_KEY, null); return Array.isArray(v) ? v : null; }
   function writeQueue(v) { GM_setValue(QUEUE_KEY, v); }
 
-  function showFlash(text, ok) {
+  function showFlash(text, ok, actions) {
     ensureStyle();
     hidePanel();
     const p = el('div', 'gsa-panel');
     p.appendChild(el('div', ok ? 'gsa-ok' : 'gsa-warn', text));
+    if (actions && actions.length) {
+      const foot = el('div', 'gsa-foot');
+      for (const act of actions) foot.appendChild(buttonRow(act.label, act.cls || '', act.onClick));
+      p.appendChild(foot);
+    }
     state.panel = p;
     document.body.appendChild(p);
     positionPanel();
@@ -1479,13 +1613,31 @@
     const inLists = new Set();
     try {
       // 第一页 HTML 同时含「我的列表」和「前 30 个 star」，只抓一次
-      const first = await fetchDoc('/' + loginName() + '?tab=stars');
+      const login = loginName();
+      const first = await fetchDoc('/' + login + '?tab=stars');
       lists = parseListsFrom(first);
+      const cache = loadVocabCache();
+      const now = Date.now();
+      const ttl = cfg.vocabTtlHours * 3600 * 1000;
       let doneLists = 0;
+      let dirty = false;
       await pool(lists, 4, async l => {
-        try { const c = await fetchListCorpus(l.slug); applyCorpus(l, c); c.forEach(r => inLists.add(r.n)); } catch (e) { /* 单个失败不阻断 */ }
+        try {
+          const key = login + '/' + l.slug;
+          let c;
+          if (cache[key] && cache[key].full && now - cache[key].at < ttl && Array.isArray(cache[key].repos)) {
+            c = cache[key].repos;
+          } else {
+            c = await fetchListCorpus(l.slug, 5);
+            cache[key] = { at: now, repos: c, full: true };
+            dirty = true;
+          }
+          applyCorpus(l, c);
+          c.forEach(r => inLists.add(r.n));
+        } catch (e) { /* 单个失败不阻断 */ }
         status.textContent = '读取列表已有内容… ' + (++doneLists) + '/' + lists.length;
       });
+      if (dirty) saveVocabCache();
       const picked = [];
       const seen = new Set();
       let doc = first;
@@ -1509,7 +1661,7 @@
     body.replaceChildren();
     foot.replaceChildren();
     if (!todo.length) {
-      body.appendChild(el('div', 'gsa-summary', '扫过的 ' + scanned + ' 个 star 都已在某个列表里了（判断依据：各列表页可见的仓库，长列表可能被截断）'));
+      body.appendChild(el('div', 'gsa-summary', '扫过的 ' + scanned + ' 个 star 都已在某个列表里了（判断依据：各列表页前 5 页可见的仓库）'));
       positionPanel();
       return;
     }
@@ -1544,35 +1696,62 @@
     positionPanel();
   }
 
+  function advanceQueue(rest) {
+    if (rest && rest.length) {
+      const next = rest.shift();
+      writeQueue(rest);
+      location.href = '/' + next.slug + '?gsa_apply=' + encodeURIComponent(next.spec);
+    } else {
+      writeQueue(null);
+    }
+  }
+
   // 仓库页带 ?gsa_apply= 时自动执行一次归类，然后接着跑队列里的下一个
   async function applyFromUrl() {
     const spec = new URLSearchParams(location.search).get('gsa_apply');
     if (!spec) return;
     history.replaceState({}, '', location.pathname + location.hash);
+    state.repo = readRepo() || repoSlugFromUrl();
     try {
       await waitUntil(() => starButton() && q('[data-testid="star-dropdown-button"]'), 15000);
       if (spec.startsWith('new:')) {
-        const parts = spec.slice(4).split('::');
-        const v = await createListAndAdd(parts[0], parts[1] || '');
-        showFlash(v.ok ? '已建好并加入「' + parts[0] + '」' : '建好了但归属没确认，请手动勾', v.ok);
+        const rawSpec = spec.slice(4);
+        const sepIdx = rawSpec.indexOf('::');
+        const listName = sepIdx >= 0 ? rawSpec.slice(0, sepIdx) : rawSpec;
+        const listDesc = sepIdx >= 0 ? rawSpec.slice(sepIdx + 2) : '';
+        const data = await fetchLists();
+        const existing = data.lists.find(l => l.name.toLowerCase() === listName.toLowerCase());
+        if (existing) {
+          const v = existing.repoIncluded ? { ok: true, list: existing } : await addToList(existing.id);
+          showFlash(v.ok ? '已加入已有列表「' + existing.name + '」' : '点了但没生效，请手动勾', v.ok);
+        } else {
+          const v = await createListAndAdd(listName, listDesc);
+          showFlash(v.ok ? '已建好并加入「' + listName + '」' : '建好了但归属没确认，请手动勾', v.ok);
+        }
       } else {
         const data = await fetchLists();
         const hit = data.lists.find(l => l.name.toLowerCase() === spec.toLowerCase());
         if (!hit) throw new Error('找不到列表「' + spec + '」');
-        const v = await addToList(hit.id);
+        const v = hit.repoIncluded ? { ok: true, list: hit } : await addToList(hit.id);
         showFlash(v.ok ? '已加入「' + hit.name + '」' : '点了但没生效，请手动勾', v.ok);
       }
     } catch (e) {
-      writeQueue(null);
-      showFlash('应用失败：' + e.message, false);
+      const rest = readQueue();
+      if (rest && rest.length) {
+        showFlash('应用失败：' + e.message, false, [
+          { label: '跳过并继续下一个（剩 ' + rest.length + ' 个）', cls: 'primary', onClick: () => advanceQueue(rest.slice()) },
+          { label: '停止队列', onClick: () => { writeQueue(null); hidePanel(); } }
+        ]);
+      } else {
+        writeQueue(null);
+        showFlash('应用失败：' + e.message, false);
+      }
       return;
     }
     const rest = readQueue();
     if (rest && rest.length) {
-      const next = rest.shift();
-      writeQueue(rest);
       await sleep(1200);
-      location.href = '/' + next.slug + '?gsa_apply=' + encodeURIComponent(next.spec);
+      advanceQueue(rest);
     } else {
       writeQueue(null);
     }

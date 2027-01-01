@@ -6,7 +6,9 @@
 
 ## 一键安装
 
-点这个链接，Tampermonkey 会弹出安装页：
+点这个链接，Tampermonkey 会弹出安装页（支持后续自动更新）：
+
+👉 [一键安装 github-star-lists-advisor.user.js](https://raw.githubusercontent.com/baokamaka/github-star-lists-advisor/main/github-star-lists-advisor.user.js)
 
 ```
 https://raw.githubusercontent.com/baokamaka/github-star-lists-advisor/main/github-star-lists-advisor.user.js
@@ -32,12 +34,12 @@ https://raw.githubusercontent.com/baokamaka/github-star-lists-advisor/main/githu
 
 三层，全部在本地算，不调外部服务：
 
-1. **内置类别词典**（21 个类别，中英别名 + topic 映射）
-   仓库的 topics / 描述 / README 先归到类别（`AI / LLM`、`命令行工具`、`音视频与媒体`…），你的列表名也解析成类别。同类强加、异类压到四成。
+1. **内置类别词典**（23 个类别，中英别名 + topic 映射，支持无 topics 仓库通过描述/技术词/2 字中文词直接识别）
+   仓库的 topics / 描述 / README 先归到类别（`AI / LLM`、`命令行工具`、`浏览器扩展与脚本`、`开发与构建工具`…），你的列表名也解析成类别。同类强加、异类压到四成。
 2. **词面证据 + 区分度过滤**
-   topics、描述与列表名/列表描述的重叠词计分；一个词只要出现在 **2 个及以上**列表的内容里就不算证据（否则 `gadget` 这种大杂烩列表会跟所有仓库"匹配"）。
+   支持连字符复合词（`self-hosted`、`ai-agents`）、中英紧贴混合（`AI大模型`、`React前端`）与 `C++`/`C#`/`.NET`/`Next.js` 等技术词；计算区分度时排除兜底列表（`Other`/`杂项`），跨过多列表的词按 `1/df` 降权或过滤。
 3. **自学习签名**
-   抓取每个列表里已有仓库的名称 + 描述 + 语言，反推这个列表的实际口味。列表名叫 `收藏`、`gadget` 这种看不出类别的，靠这一层也能归对。
+   抓取每个列表里已有仓库的名称 + 描述 + 语言，按仓库逐个投票反推主导口味并过滤偶发噪音。列表名叫 `收藏`、`gadget` 这种看不出类别的，靠这一层也能归对。
 
 另外两条规则：
 
@@ -111,7 +113,7 @@ LLM 失败时面板会退回规则结果，并在进度条那一行标出"已退
 
 - **依赖未公开的内部结构**。GitHub Lists 至今是 public preview 且没有官方 API，`_header/lists`、`data-testid`、面板 DOM 都可能随时变更。脚本按"探测失败就降级"设计：读不到就提示手动，不会写坏数据。
 - **把仓库加入 List 会自动 Star 该仓库** —— 这是 GitHub 自己的行为（实测确认）。
-- 判断"已分组"依据各列表页可见的仓库，**超长列表若被 GitHub 截断会漏判**。
+- 判断"已分组"依据各列表页前 5 页（最多约 150 个仓库）可见内容，**超过 5 页的超长列表仍可能漏判**。
 - 深匹配冷启动要抓若干页面（每个列表页约 600KB），首次慢一些；结果缓存 24 小时。列表超过 15 个时只读前 15 个，面板上会写明"另有 N 个未参与匹配"。
 - 只在**仓库首页**和**你自己的 stars 页**工作；搜索结果页里的 Star 按钮不接。
 - 面板配色用主题无关的写法（透明底 + 继承文字色），跟随 GitHub 明暗主题。
@@ -127,6 +129,14 @@ gsaBatch()           // 在 stars 页打开批量面板
 ```
 
 GitHub 结构变了导致不工作时，把 `gsaDiag()` 的输出贴出来即可定位。
+
+## 本地测试
+
+脚本将纯算法与 DOM/GM 逻辑隔离，无需安装第三方依赖，直接用 Node.js（18+）运行单元测试与 Bug 回归测试：
+
+```bash
+node --test test/logic.test.mjs
+```
 
 ## 许可
 
